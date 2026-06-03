@@ -107,8 +107,8 @@ const ARCHE={
   bb_lower_bounce:{
     title:"볼린저밴드 하단 지지 + RSI 과매도",
     build:(rng)=>{
-      const b=ramp(108,99,6,rng).concat(ramp(98,89,10,rng,0.012)).concat(ramp(89,94,8,rng));
-      const f=ramp(95,103,7,rng,0.012);
+      const b=ramp(108,100,9,rng).concat(ramp(99,89,15,rng,0.012)).concat(ramp(89,95,9,rng));
+      const f=ramp(96,104,8,rng,0.012);
       return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
     },
     s1:{q:"주가가 볼린저밴드 하단을 따라 흘러내리다 양봉으로 돌아섰고 RSI는 30 부근까지 떨어졌다. 매수 판단에 가장 유효한 근거는?",
@@ -121,9 +121,9 @@ const ARCHE={
   bb_upper_reject:{
     title:"볼린저밴드 상단 이탈 + RSI 과매수",
     build:(rng)=>{
-      const b=ramp(80,99,10,rng).concat(ramp(100,106,6,rng,0.012)).concat([104,100]);
-      const f=ramp(98,90,7,rng);
-      return {base:pathToCandles(b,rng,{15:[2.6,1]}),future:pathToCandles(f,rng)};
+      const b=ramp(76,99,18,rng).concat(ramp(100,107,8,rng,0.012)).concat([105,100]);
+      const f=ramp(98,89,8,rng);
+      return {base:pathToCandles(b,rng,{25:[2.6,1]}),future:pathToCandles(f,rng)};
     },
     s1:{q:"급등으로 밴드 상단을 뚫고 올라갔다가 긴 윗꼬리 음봉으로 복귀했고 RSI는 70을 넘겼다. 가장 중요한 신호는?",
         correct:"밴드 상단 이탈 후 복귀 + RSI 과매수(70↑) + 장대 음봉(매도 전환)",
@@ -135,8 +135,8 @@ const ARCHE={
   golden_cross:{
     title:"이동평균 골든크로스",
     build:(rng)=>{
-      const b=ramp(96,86,9,rng).concat(flat(86,5,1.2,rng)).concat(ramp(87,96,9,rng));
-      const f=ramp(97,105,7,rng,0.01);
+      const b=ramp(98,86,12,rng).concat(flat(86,7,1.2,rng)).concat(ramp(87,97,12,rng));
+      const f=ramp(98,106,8,rng,0.01);
       return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
     },
     s1:{q:"바닥을 다진 뒤 단기 이평(5)이 장기 이평(20)을 아래에서 위로 통과했다. 가장 신뢰도 높은 매수 근거는?",
@@ -149,9 +149,9 @@ const ARCHE={
   dead_cross:{
     title:"이동평균 데드크로스",
     build:(rng)=>{
-      const b=ramp(86,100,9,rng).concat(flat(100,5,1.2,rng)).concat(ramp(99,90,9,rng));
-      const f=ramp(89,82,4,rng).concat([84,82,81],);
-      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng,{4:[2,1]})};
+      const b=ramp(86,100,12,rng).concat(flat(100,7,1.2,rng)).concat(ramp(99,89,12,rng));
+      const f=ramp(88,82,5,rng).concat([84,82,81]);
+      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng,{5:[2,1]})};
     },
     s1:{q:"고점을 다진 뒤 단기 이평(5)이 장기 이평(20)을 위에서 아래로 통과했다. 가장 중요한 신호는?",
         correct:"단기 이평이 장기 이평을 하향 돌파(데드크로스) + 거래량 동반",
@@ -163,8 +163,8 @@ const ARCHE={
   bullish_divergence:{
     title:"RSI 강세 다이버전스",
     build:(rng)=>{
-      const b=ramp(105,90,7,rng).concat(ramp(91,97,4,rng)).concat(ramp(96,89,6,rng,0.008)).concat(ramp(90,95,3,rng));
-      const f=ramp(96,106,7,rng,0.01);
+      const b=ramp(106,90,10,rng).concat(ramp(91,98,6,rng)).concat(ramp(97,88,9,rng,0.008)).concat(ramp(89,95,6,rng));
+      const f=ramp(96,106,8,rng,0.01);
       return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
     },
     s1:{q:"가격은 직전보다 더 낮은 저점을 찍었는데, 아래 RSI의 저점은 오히려 높아졌다. 이 조합이 뜻하는 가장 중요한 신호는?",
@@ -177,8 +177,8 @@ const ARCHE={
   bb_squeeze:{
     title:"볼린저밴드 스퀴즈 후 돌파",
     build:(rng)=>{
-      const b=ramp(70,82,7,rng).concat(flat(82,11,0.7,rng)).concat([83.5,86]);
-      const f=ramp(88,97,7,rng,0.01);
+      const b=ramp(68,82,10,rng).concat(flat(82,18,0.6,rng)).concat([83.5,86]);
+      const f=ramp(88,97,8,rng,0.01);
       return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
     },
     s1:{q:"오래 횡보하며 볼린저밴드 폭이 크게 좁아졌다가, 마지막 봉이 거래량을 키우며 상단을 뚫었다. 핵심 신호는?",
