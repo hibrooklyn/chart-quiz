@@ -3,20 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>차트 판단 퀴즈</title>
+<title>오늘의 차트 판단 퀴즈</title>
 <style>
   :root{
     --bg:#0e1117; --panel:#161b22; --line:#30363d; --text:#e6edf3;
     --muted:#8b949e; --up:#26a69a; --down:#ef5350; --accent:#3b82f6;
-    --good:#2ea043; --bad:#da3633;
+    --good:#2ea043; --bad:#da3633; --ma5:#f0a020; --ma20:#9b59ff; --bb:#5a86c4;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--text);
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Apple SD Gothic Neo",sans-serif;
-    line-height:1.5;}
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Apple SD Gothic Neo",sans-serif;line-height:1.5;}
   .wrap{max-width:760px;margin:0 auto;padding:20px 16px 60px;}
-  header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;}
+  header{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:6px;}
   h1{font-size:20px;margin:0;}
+  .date{font-size:13px;color:var(--muted);margin-bottom:6px;}
+  .legend{font-size:11px;color:var(--muted);margin-bottom:12px;display:flex;gap:12px;flex-wrap:wrap;}
+  .legend span{display:inline-flex;align-items:center;gap:4px;}
+  .dot{width:14px;height:3px;border-radius:2px;display:inline-block;}
   .score{font-size:14px;color:var(--muted);}
   .score b{color:var(--accent);}
   .progress{height:6px;background:var(--panel);border-radius:3px;overflow:hidden;margin-bottom:18px;}
@@ -52,196 +55,267 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>📈 차트 판단 퀴즈</h1>
+    <h1>📈 오늘의 차트 판단 퀴즈</h1>
     <div class="score">점수 <b id="score">0</b> / <span id="total">0</span></div>
   </header>
+  <div class="date" id="dateLabel"></div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--ma5)"></i>5 이평</span>
+    <span><i class="dot" style="background:var(--ma20)"></i>20 이평</span>
+    <span><i class="dot" style="background:var(--bb)"></i>볼린저밴드(20,2σ)</span>
+    <span>아래: RSI(14)</span>
+  </div>
   <div class="progress"><div id="bar" style="width:0%"></div></div>
   <div id="app"></div>
 </div>
 
 <script>
-/* ====== 샘플 문제 데이터 ======
-  각 문제: 캔들 데이터(base = 보이는 구간, future = 후행 구간)
-  stage1 = 지표/판단 질문, stage2 = 후행 본 뒤 다음 전개 질문
-  캔들: [open, high, low, close]
-*/
-function gen(seed){ // 약간의 흔들림용 의사난수
-  let s=seed; return ()=>{ s=(s*9301+49297)%233280; return s/233280; };
+/* ===== 날짜 기반 시드 RNG ===== */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function shuffle(arr,rng){const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+
+/* ===== 경로 → 캔들 ===== */
+function pathToCandles(path,rng,wickBoost){
+  wickBoost=wickBoost||{};const out=[];let prev=path[0];
+  for(let i=0;i<path.length;i++){
+    const open=i===0?prev*(1+(rng()-0.5)*0.005):prev;
+    const close=path[i]*(1+(rng()-0.5)*0.004);
+    const hi=Math.max(open,close),lo=Math.min(open,close);
+    const wb=wickBoost[i]||[1,1];
+    const high=hi*(1+(0.003+rng()*0.007)*wb[0]);
+    const low=lo*(1-(0.003+rng()*0.007)*wb[1]);
+    out.push([open,high,low,close]);prev=close;
+  }return out;
 }
+function ramp(from,to,n,rng,noise){noise=noise==null?0.01:noise;const a=[];for(let i=0;i<n;i++){const t=n===1?1:i/(n-1);a.push((from+(to-from)*t)*(1+(rng()-0.5)*noise));}return a;}
+function flat(level,n,amp,rng){const a=[];for(let i=0;i<n;i++)a.push(level+(rng()-0.5)*amp*2);return a;}
 
-const QUESTIONS = [
-  {
-    title:"하락 추세 후 거래량 동반 반등",
-    base:[
-      [100,102,98,99],[99,100,95,96],[96,97,92,93],[93,94,89,90],
-      [90,91,86,88],[88,92,87,91],[91,95,90,94],[94,99,93,98]
-    ],
-    future:[
-      [98,103,97,102],[102,106,101,105],[105,109,104,108],[108,110,103,104],
-      [104,107,102,106]
-    ],
-    stage1:{
-      q:"긴 하락 뒤 마지막 3봉이 연속 양봉으로 거래량이 늘며 올라왔다. 가장 먼저 확인할 핵심은?",
-      opts:[
-        "직전 고점·저항선까지의 거리와 돌파 여부",
-        "오늘의 단순 종가 숫자 자체",
-        "차트 색깔이 예쁜지",
-        "1년 전 가격"
-      ],
-      answer:0,
-      ex:"추세 전환 초기엔 '저항선 돌파 여부'가 핵심. 반등이 직전 고점을 넘느냐가 추세 전환의 신뢰도를 가른다. 단순 종가 숫자나 무관한 과거가는 판단 근거가 약하다."
+/* ===== 보조지표 ===== */
+function sma(v,p){const o=Array(v.length).fill(null);for(let i=p-1;i<v.length;i++){let s=0;for(let j=0;j<p;j++)s+=v[i-j];o[i]=s/p;}return o;}
+function bollinger(v,p,k){const m=sma(v,p);const u=Array(v.length).fill(null),l=Array(v.length).fill(null);
+  for(let i=p-1;i<v.length;i++){let s=0;for(let j=0;j<p;j++){const d=v[i-j]-m[i];s+=d*d;}const sd=Math.sqrt(s/p);u[i]=m[i]+k*sd;l[i]=m[i]-k*sd;}
+  return{m,u,l};}
+function rsi(v,p){const o=Array(v.length).fill(null);let g=0,ls=0;
+  for(let i=1;i<v.length;i++){const ch=v[i]-v[i-1];const up=Math.max(ch,0),dn=Math.max(-ch,0);
+    if(i<=p){g+=up;ls+=dn;if(i===p){g/=p;ls/=p;o[i]=100-100/(1+g/(ls||1e-9));}}
+    else{g=(g*(p-1)+up)/p;ls=(ls*(p-1)+dn)/p;o[i]=100-100/(1+g/(ls||1e-9));}}
+  return o;}
+
+/* ===== 패턴 아키타입 (지표 기반) =====
+   build → {base, future} 캔들. baseLen=base.length */
+const ARCHE={
+  bb_lower_bounce:{
+    title:"볼린저밴드 하단 지지 + RSI 과매도",
+    build:(rng)=>{
+      const b=ramp(108,99,6,rng).concat(ramp(98,89,10,rng,0.012)).concat(ramp(89,94,8,rng));
+      const f=ramp(95,103,7,rng,0.012);
+      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
     },
-    stage2:{
-      q:"후행 구간을 보니 저항을 돌파했다가 윗꼬리를 달고 살짝 밀렸다. 이어질 가능성이 가장 높은 시나리오는?",
-      opts:[
-        "돌파 후 눌림(되돌림) 뒤 재상승 시도",
-        "즉시 수직 폭락",
-        "거래 정지",
-        "추세와 무관한 횡보 영구 지속"
-      ],
-      answer:0,
-      ex:"돌파 직후 윗꼬리는 차익 매물 출현 신호. 보통 지지(돌파한 저항이 지지로 전환)를 확인하는 눌림 뒤 재상승을 시도하는 흐름이 전형적이다."
-    }
+    s1:{q:"주가가 볼린저밴드 하단을 따라 흘러내리다 양봉으로 돌아섰고 RSI는 30 부근까지 떨어졌다. 매수 판단에 가장 유효한 근거는?",
+        correct:"밴드 하단 지지 + RSI 과매도(30↓) 반등 + 거래량 증가가 함께 나타나는지",
+        ex:"단일 지표보다 '밴드 하단 지지·RSI 과매도 반등·거래량'이 겹칠 때 신뢰도가 높다. 과매도만으로는 추세 하락 중 추가 하락도 가능하다."},
+    s2:{q:"후행에서 가격이 밴드 중심선(20이평)을 거래량과 함께 회복했다. 가장 유력한 전개는?",
+        correct:"중심선 회복 후 밴드 상단을 향한 추세 반등 지속",
+        ex:"하단에서 반등해 중심선(20MA)을 종가로 회복하면 단기 추세가 위로 전환되며 밴드 상단까지 열리는 경우가 많다."}
   },
-  {
-    title:"고점 부근 음봉 + 거래량 급증",
-    base:[
-      [80,84,79,83],[83,88,82,87],[87,93,86,92],[92,98,91,97],
-      [97,103,96,102],[102,104,99,100],[100,101,94,95]
-    ],
-    future:[
-      [95,96,90,91],[91,92,86,87],[87,88,82,84],[84,89,83,88],[88,90,85,86]
-    ],
-    stage1:{
-      q:"급등 마지막에 긴 위꼬리 음봉이 대량 거래량과 함께 나왔다. 가장 중요하게 봐야 할 지표는?",
-      opts:[
-        "고점에서의 거래량 급증과 장대 음봉(매도 압력)",
-        "캔들 두께",
-        "종목 이름 길이",
-        "어제 날씨"
-      ],
-      answer:0,
-      ex:"고점에서 대량 거래를 동반한 장대 음봉/긴 윗꼬리는 매물 출회·세력 이탈 신호로, 단기 고점 경고의 대표 패턴이다."
+  bb_upper_reject:{
+    title:"볼린저밴드 상단 이탈 + RSI 과매수",
+    build:(rng)=>{
+      const b=ramp(80,99,10,rng).concat(ramp(100,106,6,rng,0.012)).concat([104,100]);
+      const f=ramp(98,90,7,rng);
+      return {base:pathToCandles(b,rng,{15:[2.6,1]}),future:pathToCandles(f,rng)};
     },
-    stage2:{
-      q:"후행에서 며칠 연속 음봉으로 밀렸다. 다음으로 가장 가능성 높은 전개는?",
-      opts:[
-        "주요 지지선 부근에서 반등 시도(낙폭 과대 반등)",
-        "다시 곧장 신고가 경신",
-        "변동 없이 완전 정지",
-        "거래량만 무한 증가"
-      ],
-      answer:0,
-      ex:"급락 뒤에는 직전 지지선·이동평균선 부근에서 단기 반등(기술적 반등)이 흔하다. 추세 회복 여부는 그 반등의 힘으로 다시 판단한다."
-    }
+    s1:{q:"급등으로 밴드 상단을 뚫고 올라갔다가 긴 윗꼬리 음봉으로 복귀했고 RSI는 70을 넘겼다. 가장 중요한 신호는?",
+        correct:"밴드 상단 이탈 후 복귀 + RSI 과매수(70↑) + 장대 음봉(매도 전환)",
+        ex:"밴드 상단을 잠깐 넘었다 되돌아오는 '밴드 복귀'는 과열 신호. RSI 과매수와 장대 음봉이 겹치면 단기 고점 가능성이 커진다."},
+    s2:{q:"후행에서 가격이 밀리기 시작했다. 통상적인 1차 목표(되돌림 자리)는?",
+        correct:"밴드 중심선(20이평) 부근까지의 되돌림(차익 실현 조정)",
+        ex:"밴드 상단 과열 후에는 보통 중심선(20MA)까지 되돌려 평균으로 회귀한다. 그곳의 지지 여부로 추세 지속을 다시 판단한다."}
   },
-  {
-    title:"박스권 횡보 후 거래량 실린 돌파",
-    base:[
-      [50,52,49,51],[51,52,48,49],[49,51,48,50],[50,52,49,51],
-      [51,52,49,50],[50,51,48,49],[49,53,49,52],[52,56,52,55]
-    ],
-    future:[
-      [55,59,54,58],[58,60,55,56],[56,61,55,60],[60,63,59,62],[62,64,60,63]
-    ],
-    stage1:{
-      q:"오랜 박스권 끝에 마지막 봉이 거래량을 크게 키우며 박스 상단을 넘겼다. 핵심 확인 포인트는?",
-      opts:[
-        "박스 상단(저항) 돌파를 거래량이 뒷받침하는지",
-        "박스가 며칠짜리인지만",
-        "캔들 색의 채도",
-        "분 단위 초침 위치"
-      ],
-      answer:0,
-      ex:"횡보 돌파의 신뢰도는 '거래량 동반 여부'가 핵심. 거래량 없는 돌파는 속임수(가짜 돌파) 위험이 크다."
+  golden_cross:{
+    title:"이동평균 골든크로스",
+    build:(rng)=>{
+      const b=ramp(96,86,9,rng).concat(flat(86,5,1.2,rng)).concat(ramp(87,96,9,rng));
+      const f=ramp(97,105,7,rng,0.01);
+      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
     },
-    stage2:{
-      q:"후행에서 돌파 후 한 번 눌렸다가 다시 올라간다. 이어질 전형적 흐름은?",
-      opts:[
-        "돌파선이 지지로 작동하며 추세 상승 지속",
-        "박스 하단으로 즉시 붕괴",
-        "영원한 일직선 횡보",
-        "랜덤하게 상하한가 반복"
-      ],
-      answer:0,
-      ex:"돌파한 저항이 지지로 바뀌어(지지·저항 전환) 눌림을 받아주면 추세 상승이 이어지는 교과서적 흐름이다."
-    }
+    s1:{q:"바닥을 다진 뒤 단기 이평(5)이 장기 이평(20)을 아래에서 위로 통과했다. 가장 신뢰도 높은 매수 근거는?",
+        correct:"단기 이평이 장기 이평을 상향 돌파(골든크로스) + 거래량 증가 동반",
+        ex:"골든크로스는 추세 전환 신호지만 거래량이 받쳐줘야 신뢰도가 높다. 횡보장에서는 잦은 속임수 교차가 나오므로 거래량·기울기를 함께 본다."},
+    s2:{q:"후행에서 단기 이평이 장기 이평 위에서 우상향을 유지한다. 유력한 흐름은?",
+        correct:"이평 정배열 전환 후 추세 상승 지속",
+        ex:"골든크로스 후 단기>장기 이평이 우상향으로 벌어지면(정배열) 상승 추세가 이어질 가능성이 높다."}
+  },
+  dead_cross:{
+    title:"이동평균 데드크로스",
+    build:(rng)=>{
+      const b=ramp(86,100,9,rng).concat(flat(100,5,1.2,rng)).concat(ramp(99,90,9,rng));
+      const f=ramp(89,82,4,rng).concat([84,82,81],);
+      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng,{4:[2,1]})};
+    },
+    s1:{q:"고점을 다진 뒤 단기 이평(5)이 장기 이평(20)을 위에서 아래로 통과했다. 가장 중요한 신호는?",
+        correct:"단기 이평이 장기 이평을 하향 돌파(데드크로스) + 거래량 동반",
+        ex:"데드크로스는 추세 약화 신호. 고점권에서 거래량을 동반해 나오면 추세 하락 전환 가능성이 커진다."},
+    s2:{q:"후행에서 잠깐 반등했지만 장기 이평에 막혀 다시 밀렸다. 유력한 전개는?",
+        correct:"이평 역배열 전환 후 하락 지속(반등은 이평이 저항)",
+        ex:"데드크로스 이후 반등은 보통 하락한 이평선(저항)에 막힌다. 이를 '이평 저항'이라 하며 추세 하락이 이어지기 쉽다."}
+  },
+  bullish_divergence:{
+    title:"RSI 강세 다이버전스",
+    build:(rng)=>{
+      const b=ramp(105,90,7,rng).concat(ramp(91,97,4,rng)).concat(ramp(96,89,6,rng,0.008)).concat(ramp(90,95,3,rng));
+      const f=ramp(96,106,7,rng,0.01);
+      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
+    },
+    s1:{q:"가격은 직전보다 더 낮은 저점을 찍었는데, 아래 RSI의 저점은 오히려 높아졌다. 이 조합이 뜻하는 가장 중요한 신호는?",
+        correct:"가격 저점↓·RSI 저점↑의 괴리 = 하락 모멘텀 소진(강세 다이버전스)",
+        ex:"가격은 신저가인데 RSI가 더 높은 저점을 만들면 매도 압력이 약해지는 강세 다이버전스로, 추세 반등의 선행 신호로 본다."},
+    s2:{q:"후행에서 가격이 거래량과 함께 직전 반등 고점을 넘어섰다. 유력한 흐름은?",
+        correct:"다이버전스 확인 후 추세 반등(하락 추세 이탈)",
+        ex:"다이버전스 뒤 직전 고점 돌파는 전환 확정 신호에 가깝다. 모멘텀이 매수 쪽으로 넘어가며 반등이 이어진다."}
+  },
+  bb_squeeze:{
+    title:"볼린저밴드 스퀴즈 후 돌파",
+    build:(rng)=>{
+      const b=ramp(70,82,7,rng).concat(flat(82,11,0.7,rng)).concat([83.5,86]);
+      const f=ramp(88,97,7,rng,0.01);
+      return {base:pathToCandles(b,rng),future:pathToCandles(f,rng)};
+    },
+    s1:{q:"오래 횡보하며 볼린저밴드 폭이 크게 좁아졌다가, 마지막 봉이 거래량을 키우며 상단을 뚫었다. 핵심 신호는?",
+        correct:"밴드 폭 축소(스퀴즈) 후 거래량 실린 상단 돌파 = 변동성 확대 시작",
+        ex:"밴드가 수축(스퀴즈)하면 에너지가 응축된 상태. 거래량을 동반한 밴드 돌파는 변동성 확대와 추세 시작 신호다."},
+    s2:{q:"후행에서 돌파 방향으로 밴드가 벌어지며 추세가 났다. 유력한 흐름은?",
+        correct:"스퀴즈 돌파 방향으로 변동성 확대·추세 지속",
+        ex:"스퀴즈 후 밴드가 확장되면 돌파한 방향으로 추세가 이어지는 경우가 많다. 다만 거래량이 식으면 가짜 돌파를 의심한다."}
   }
-];
+};
 
-/* ====== 캔들차트 렌더러 ====== */
-function drawChart(canvas, base, future, showFuture){
-  const dpr = window.devicePixelRatio || 1;
-  const cssW = canvas.clientWidth || 700;
-  const cssH = 300;
-  canvas.width = cssW * dpr; canvas.height = cssH * dpr;
-  const ctx = canvas.getContext('2d');
-  ctx.scale(dpr,dpr);
-  const W=cssW, H=cssH, padL=8, padR=8, padT=14, padB=14;
+/* ===== 오늘의 세트 ===== */
+function buildToday(){
+  const now=new Date();
+  const dateInt=now.getFullYear()*10000+(now.getMonth()+1)*100+now.getDate();
+  const rng=mulberry32(dateInt);
+  const keys=shuffle(Object.keys(ARCHE),rng).slice(0,5); // 6개 중 매일 5개
+  const questions=keys.map(k=>{
+    const A=ARCHE[k];const {base,future}=A.build(rng);
+    const mk=(s)=>{const opts=shuffle([s.correct,...s.distract],rng);return{q:s.q,opts,answer:opts.indexOf(s.correct),ex:s.ex};};
+    // 오답은 아키타입별로 지표 친화적으로 구성
+    A.s1.distract=A.s1.distract||["RSI가 50이면 무조건 매수","빨간 봉이 보이니 추세 확정","이동평균 배열·거래량은 무시하고 종가만 확인"];
+    A.s2.distract=A.s2.distract||["즉시 반대 방향으로 수직 급변","변동 없이 영구 횡보","상·하한가를 무작위로 반복"];
+    return{title:A.title,base,future,stage1:mk(A.s1),stage2:mk(A.s2)};
+  });
+  return{questions,now};
+}
+const TODAY=buildToday();
+const QUESTIONS=TODAY.questions;
 
-  const data = showFuture ? base.concat(future) : base.slice();
-  const n = base.length + future.length; // 항상 전체 폭 기준으로 스케일 고정
-  const allForScale = base.concat(future);
-  let hi=-Infinity, lo=Infinity;
-  allForScale.forEach(c=>{ hi=Math.max(hi,c[1]); lo=Math.min(lo,c[2]); });
-  const pad=(hi-lo)*0.08; hi+=pad; lo-=pad;
+/* ===== 차트 렌더러 (캔들 + MA + BB + RSI) ===== */
+function drawChart(canvas,q,showFuture){
+  const dpr=window.devicePixelRatio||1;
+  const cssW=canvas.clientWidth||700, mainH=250, rsiH=92, gap=8, cssH=mainH+gap+rsiH;
+  canvas.width=cssW*dpr;canvas.height=cssH*dpr;
+  const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);
+  const padL=8,padR=8;
+  const full=q.base.concat(q.future);
+  const closes=full.map(c=>c[3]);
+  const ma5=sma(closes,5), ma20=sma(closes,20);
+  const bb=bollinger(closes,20,2), rs=rsi(closes,14);
+  const nShown=showFuture?full.length:q.base.length;
+  const nTotal=full.length;
+  const slot=(cssW-padL-padR)/nTotal, cw=slot*0.62;
+  const xAt=i=>padL+slot*i+slot/2;
 
-  const plotW = W-padL-padR, plotH = H-padT-padB;
-  const slot = plotW / n;
-  const cw = slot*0.6;
-  const y = v => padT + (hi-v)/(hi-lo)*plotH;
+  // ----- 가격 스케일 (보이는 구간 + 밴드 포함) -----
+  let hi=-Infinity,lo=Infinity;
+  for(let i=0;i<nShown;i++){
+    hi=Math.max(hi,full[i][1]);lo=Math.min(lo,full[i][2]);
+    if(bb.u[i]!=null){hi=Math.max(hi,bb.u[i]);lo=Math.min(lo,bb.l[i]);}
+  }
+  const pd=(hi-lo)*0.06;hi+=pd;lo-=pd;
+  const padT=14, plotH=mainH-padT-10;
+  const y=v=>padT+(hi-v)/(hi-lo)*plotH;
 
-  ctx.clearRect(0,0,W,H);
-  // 그리드
-  ctx.strokeStyle="#1c2230"; ctx.lineWidth=1;
-  for(let i=0;i<=4;i++){ const yy=padT+plotH*i/4; ctx.beginPath();ctx.moveTo(padL,yy);ctx.lineTo(W-padR,yy);ctx.stroke(); }
+  ctx.clearRect(0,0,cssW,cssH);
+  // grid
+  ctx.strokeStyle="#1a2030";ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const yy=padT+plotH*i/4;ctx.beginPath();ctx.moveTo(padL,yy);ctx.lineTo(cssW-padR,yy);ctx.stroke();}
 
-  // 후행 구간 배경 강조
+  // 후행 배경
   if(showFuture){
     ctx.fillStyle="rgba(59,130,246,0.07)";
-    const fx = padL + slot*base.length;
-    ctx.fillRect(fx,padT,slot*future.length,plotH);
-    ctx.fillStyle="#3b82f6"; ctx.font="11px sans-serif"; ctx.textAlign="left";
-    ctx.fillText("후행 구간", fx+4, padT+12);
+    const fx=padL+slot*q.base.length;
+    ctx.fillRect(fx,padT,slot*q.future.length,plotH);
+    ctx.fillStyle="#3b82f6";ctx.font="11px sans-serif";ctx.textAlign="left";
+    ctx.fillText("후행 구간",fx+4,padT+12);
   }
 
-  data.forEach((c,i)=>{
-    const [o,h,l,cl]=c;
-    const x = padL + slot*i + slot/2;
-    const up = cl>=o;
-    const isFuture = i>=base.length;
-    let col = up ? getComputedStyle(document.documentElement).getPropertyValue('--up')
-                 : getComputedStyle(document.documentElement).getPropertyValue('--down');
-    col=col.trim();
-    ctx.globalAlpha = isFuture ? 1 : 1;
-    ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=1.4;
-    // 심지
-    ctx.beginPath(); ctx.moveTo(x,y(h)); ctx.lineTo(x,y(l)); ctx.stroke();
-    // 몸통
-    const yo=y(o), yc=y(cl);
-    const top=Math.min(yo,yc), bh=Math.max(2,Math.abs(yo-yc));
-    ctx.fillRect(x-cw/2, top, cw, bh);
+  const cs=getComputedStyle(document.documentElement);
+  const C=n=>cs.getPropertyValue(n).trim();
+
+  // 볼린저밴드 (채움 + 상하단)
+  const drawLine=(arr,color,w,dash)=>{
+    ctx.strokeStyle=color;ctx.lineWidth=w;ctx.setLineDash(dash||[]);
+    ctx.beginPath();let started=false;
+    for(let i=0;i<nShown;i++){if(arr[i]==null){started=false;continue;}
+      const px=xAt(i),py=y(arr[i]);if(!started){ctx.moveTo(px,py);started=true;}else ctx.lineTo(px,py);}
+    ctx.stroke();ctx.setLineDash([]);
+  };
+  // band fill
+  ctx.fillStyle="rgba(90,134,196,0.10)";ctx.beginPath();let bs=false;
+  for(let i=0;i<nShown;i++){if(bb.u[i]==null)continue;const px=xAt(i),py=y(bb.u[i]);if(!bs){ctx.moveTo(px,py);bs=true;}else ctx.lineTo(px,py);}
+  for(let i=nShown-1;i>=0;i--){if(bb.l[i]==null)continue;ctx.lineTo(xAt(i),y(bb.l[i]));}
+  ctx.closePath();ctx.fill();
+  drawLine(bb.u,"rgba(90,134,196,0.7)",1);
+  drawLine(bb.l,"rgba(90,134,196,0.7)",1);
+  drawLine(bb.m,"rgba(90,134,196,0.5)",1,[3,3]);
+
+  // 캔들
+  const up=C('--up'),down=C('--down');
+  for(let i=0;i<nShown;i++){
+    const [o,h,l,cl]=full[i];const x=xAt(i);const col=cl>=o?up:down;
+    ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(x,y(h));ctx.lineTo(x,y(l));ctx.stroke();
+    const yo=y(o),yc=y(cl),top=Math.min(yo,yc),bh=Math.max(1.6,Math.abs(yo-yc));
+    ctx.fillRect(x-cw/2,top,cw,bh);
+  }
+  // 이동평균
+  drawLine(ma5,C('--ma5'),1.6);
+  drawLine(ma20,C('--ma20'),1.6);
+
+  // ----- RSI 패널 -----
+  const ry0=mainH+gap, rpH=rsiH;
+  ctx.fillStyle="#0a0d12";ctx.fillRect(0,ry0,cssW,rpH);
+  const ry=v=>ry0+8+(100-v)/100*(rpH-16);
+  // 30/70 가이드
+  [30,50,70].forEach(g=>{
+    ctx.strokeStyle=g===50?"#1a2030":"rgba(139,148,158,0.3)";ctx.setLineDash(g===50?[]:[3,3]);
+    ctx.beginPath();ctx.moveTo(padL,ry(g));ctx.lineTo(cssW-padR,ry(g));ctx.stroke();ctx.setLineDash([]);
   });
+  ctx.fillStyle="#6b7280";ctx.font="10px sans-serif";ctx.textAlign="left";
+  ctx.fillText("RSI 70",padL+2,ry(70)-2);ctx.fillText("30",padL+2,ry(30)-2);
+  // RSI 선
+  ctx.strokeStyle="#e0b341";ctx.lineWidth=1.6;ctx.beginPath();let rstart=false;
+  for(let i=0;i<nShown;i++){if(rs[i]==null){rstart=false;continue;}const px=xAt(i),py=ry(rs[i]);if(!rstart){ctx.moveTo(px,py);rstart=true;}else ctx.lineTo(px,py);}
+  ctx.stroke();
+  if(showFuture){ctx.fillStyle="rgba(59,130,246,0.07)";ctx.fillRect(padL+slot*q.base.length,ry0,slot*q.future.length,rpH);}
 }
 
-/* ====== 퀴즈 진행 ====== */
-let qi=0, stage=1, score=0;
-const totalSteps = QUESTIONS.length*2;
-document.getElementById('total').textContent = totalSteps;
-let answeredSteps=0;
-
+/* ===== 진행 ===== */
+let qi=0,stage=1,score=0,answeredSteps=0;
+const totalSteps=QUESTIONS.length*2;
+document.getElementById('total').textContent=totalSteps;
+const wk=['일','월','화','수','목','금','토'][TODAY.now.getDay()];
+document.getElementById('dateLabel').textContent=
+  `${TODAY.now.getFullYear()}년 ${TODAY.now.getMonth()+1}월 ${TODAY.now.getDate()}일 (${wk}) · 매일 새 문제`;
 const app=document.getElementById('app');
 
 function render(){
-  const Q=QUESTIONS[qi];
-  if(!Q){ return finish(); }
-  const s = stage===1 ? Q.stage1 : Q.stage2;
-  const showFuture = stage===2;
-
-  app.innerHTML = `
+  const Q=QUESTIONS[qi];if(!Q)return finish();
+  const s=stage===1?Q.stage1:Q.stage2;const showFuture=stage===2;
+  app.innerHTML=`
     <div class="card">
       <span class="stage-tag">${stage===1?'STEP 1 · 현재 판단':'STEP 2 · 후행 전개'}</span>
-      <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">${Q.title}</div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">${qi+1} / ${QUESTIONS.length} · ${Q.title}</div>
       <canvas id="cv"></canvas>
       ${showFuture?'<p class="reveal-note">⬆ 파란 구간이 정답 뒤 실제로 이어진 흐름입니다.</p>':''}
       <div class="q">Q. ${s.q}</div>
@@ -249,60 +323,37 @@ function render(){
       <div class="explain" id="explain"></div>
       <button class="btn" id="next">다음 ▶</button>
     </div>`;
-
   const cv=document.getElementById('cv');
-  // 캔버스 폭 확정 후 그리기
-  requestAnimationFrame(()=>drawChart(cv,Q.base,Q.future,showFuture));
-  window.addEventListener('resize',()=>drawChart(cv,Q.base,Q.future,showFuture),{once:true});
-
+  requestAnimationFrame(()=>drawChart(cv,Q,showFuture));
+  window.addEventListener('resize',()=>drawChart(cv,Q,showFuture),{once:true});
   const optsEl=document.getElementById('opts');
-  s.opts.forEach((txt,i)=>{
-    const b=document.createElement('button');
-    b.className='opt'; b.textContent=`${i+1}. ${txt}`;
-    b.onclick=()=>choose(i,s,b);
-    optsEl.appendChild(b);
-  });
+  s.opts.forEach((txt,i)=>{const b=document.createElement('button');b.className='opt';b.textContent=`${i+1}. ${txt}`;b.onclick=()=>choose(i,s,b);optsEl.appendChild(b);});
 }
-
 function choose(i,s,btn){
-  const buttons=[...document.querySelectorAll('.opt')];
-  buttons.forEach(b=>b.disabled=true);
-  const ok = i===s.answer;
-  answeredSteps++;
-  if(ok){ score++; document.getElementById('score').textContent=score; }
-  buttons[s.answer].classList.add('correct');
-  if(!ok) btn.classList.add('wrong');
-
+  [...document.querySelectorAll('.opt')].forEach(b=>b.disabled=true);
+  const ok=i===s.answer;answeredSteps++;
+  if(ok){score++;document.getElementById('score').textContent=score;}
+  document.querySelectorAll('.opt')[s.answer].classList.add('correct');
+  if(!ok)btn.classList.add('wrong');
   const ex=document.getElementById('explain');
   ex.className='explain show '+(ok?'ok':'ng');
   ex.innerHTML=`<div class="head">${ok?'✅ 정답':'❌ 오답'}</div>${s.ex}`;
-
   document.getElementById('bar').style.width=(answeredSteps/totalSteps*100)+'%';
-
-  const next=document.getElementById('next');
-  next.classList.add('show');
-  // 흐름: stage1 정답이든 오답이든 후행(stage2)으로 진행 (학습 목적). 후행 공개해서 보여줌.
-  next.textContent = stage===1 ? '후행 보기 ▶' : (qi===QUESTIONS.length-1?'결과 보기 ▶':'다음 문제 ▶');
-  next.onclick=()=>{
-    if(stage===1){ stage=2; }
-    else { stage=1; qi++; }
-    render();
-  };
+  const next=document.getElementById('next');next.classList.add('show');
+  next.textContent=stage===1?'후행 보기 ▶':(qi===QUESTIONS.length-1?'결과 보기 ▶':'다음 문제 ▶');
+  next.onclick=()=>{if(stage===1){stage=2;}else{stage=1;qi++;}render();};
 }
-
 function finish(){
   const pct=Math.round(score/totalSteps*100);
-  let msg = pct>=80?'훌륭해요! 차트 판단 감각이 좋네요.':pct>=50?'좋아요. 핵심 패턴을 조금 더 다지면 됩니다.':'반복 학습으로 패턴을 익혀봐요.';
+  const msg=pct>=80?'훌륭해요! 지표 해석 감각이 좋네요.':pct>=50?'좋아요. 지표 조합 패턴을 조금 더 익히면 됩니다.':'반복 학습으로 지표 조합을 익혀봐요.';
   app.innerHTML=`<div class="card final">
-    <h2>퀴즈 완료 🎉</h2>
-    <div class="pct">${pct}%</div>
-    <p>${score} / ${totalSteps} 정답</p>
-    <p>${msg}</p>
+    <h2>오늘의 퀴즈 완료 🎉</h2><div class="pct">${pct}%</div>
+    <p>${score} / ${totalSteps} 정답</p><p>${msg}</p>
+    <p style="margin-top:14px;font-size:13px;">내일 다시 오면 새로운 차트가 기다려요.</p>
     <button class="btn show" style="max-width:240px;margin:18px auto 0;" onclick="location.reload()">다시 풀기 ↻</button>
   </div>`;
   document.getElementById('bar').style.width='100%';
 }
-
 render();
 </script>
 </body>
